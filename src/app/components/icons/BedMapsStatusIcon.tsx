@@ -5,9 +5,11 @@ import { BedMapsBedIcon } from "./BedMapsBedIcon";
 export function BedMapsStatusIcon({
   status,
   color,
+  width = 82,
 }: {
   status: BedStatus;
   color: string;
+  width?: number;
 }) {
   const src = BED_MAPS_ICON_SRC[status];
   if (src) {
@@ -16,7 +18,7 @@ export function BedMapsStatusIcon({
         src={src}
         alt={BED_MAPS_STATUS[status].label}
         draggable={false}
-        style={{ width: "82px", height: "auto", display: "block" }}
+        style={{ width: `${width}px`, height: "auto", display: "block" }}
       />
     );
   }

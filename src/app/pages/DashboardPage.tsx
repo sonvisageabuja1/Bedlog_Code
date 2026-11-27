@@ -12,6 +12,7 @@ import { timeAgo } from "../lib/time";
 import { CircularStat } from "../components/CircularStat";
 import { ADMITTED_TITLE, Toast } from "../components/Toast";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { BedPickerModal } from "../components/BedPickerModal";
 import { KeyboardPad } from "../components/VirtualKeyboard";
 
 // ─── DASHBOARD PAGE ───────────────────────────────────────────────────────────
@@ -73,6 +74,9 @@ export function DashboardPage({
   // so the page underneath never has to resize at all. Confirmed 2026-09-10,
   // live on real kiosk hardware.
   const [hnModalOpen, setHnModalOpen] = useState(false);
+  // Bed Number opens a grid of large bed tiles instead of a native
+  // dropdown, which is too fiddly on the small kiosk screen.
+  const [bedModalOpen, setBedModalOpen] = useState(false);
   const [pendingAction, setPendingAction] =
     useState<DischargeType | null>(null);
   const hnModalInputRef = useRef<HTMLInputElement>(null);
@@ -284,50 +288,23 @@ export function DashboardPage({
               )}
             </div>
           ) : (
-            /* New patient or empty: dropdown (disabled until HN is typed) */
-            <div
-              className={`bg-white flex-1 min-h-[44px] max-h-[88px] rounded-[10px] border-2 relative flex items-center transition-colors ${bedFieldActive ? "border-[#3469b2]" : "border-[#cbd5e1] opacity-50"}`}
+            /* New patient or empty: opens the bed picker modal (disabled
+               until HN is typed) */
+            <button
+              type="button"
+              onClick={() => setBedModalOpen(true)}
+              disabled={!bedFieldActive}
+              className={`bg-white flex-1 min-h-[44px] max-h-[88px] rounded-[10px] border-2 relative flex items-center px-[12px] pr-[40px] transition-colors cursor-pointer disabled:cursor-not-allowed ${bedFieldActive ? "border-[#3469b2]" : "border-[#cbd5e1] opacity-50"}`}
             >
-              <select
-                value={selectedBedId}
-                onChange={(e) =>
-                  setSelectedBedId(e.target.value)
-                }
-                disabled={!bedFieldActive}
-                className="absolute inset-0 w-full h-full bg-transparent px-[12px] pr-[40px] text-[18px] font-medium appearance-none focus:outline-none cursor-pointer disabled:cursor-not-allowed"
-                style={{
-                  color: selectedBedId
-                    ? "#0f172a"
-                    : "rgba(15,23,42,0.5)",
-                }}
+              <span
+                className={`text-[18px] font-medium ${selectedBedId ? "text-[#0f172a]" : "text-[rgba(15,23,42,0.5)]"}`}
               >
-                <option value="">
-                  {bedFieldActive
+                {selectedBedId
+                  ? bedDisplayNumber(beds, selectedBedId)
+                  : bedFieldActive
                     ? "Select available bed"
                     : "Enter HN first"}
-                </option>
-                {bedFieldActive &&
-                  wards.map((w) => {
-                    const wardBeds = beds.filter(
-                      (b) =>
-                        b.wardId === w.id &&
-                        b.status === "available",
-                    );
-                    if (wardBeds.length === 0) return null;
-                    return (
-                      <optgroup
-                        key={w.id}
-                        label={`${w.name} (Floor ${w.floor})`}
-                      >
-                        {wardBeds.map((b) => (
-                          <option key={b.id} value={b.id}>
-                            {bedDisplayNumber(beds, b.id)}
-                          </option>
-                        ))}
-                      </optgroup>
-                    );
-                  })}
-              </select>
+              </span>
               <div className="absolute right-[10px] pointer-events-none">
                 <svg
                   width="22"
@@ -344,7 +321,7 @@ export function DashboardPage({
                   />
                 </svg>
               </div>
-            </div>
+            </button>
           )}
         </div>
 
@@ -559,6 +536,19 @@ export function DashboardPage({
             />
           </div>
         </div>
+      )}
+
+      {bedModalOpen && bedFieldActive && !isExisting && (
+        <BedPickerModal
+          beds={beds}
+          wards={wards}
+          selectedBedId={selectedBedId}
+          onSelect={(bedId) => {
+            setSelectedBedId(bedId);
+            setBedModalOpen(false);
+          }}
+          onClose={() => setBedModalOpen(false)}
+        />
       )}
 
       {pendingAction && canDischarge && (
