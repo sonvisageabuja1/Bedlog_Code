@@ -66,6 +66,10 @@ export interface Patient {
   // backup); Mediboard learns about the change through
   // `previousHospitalNumbers` on the sync entry and moves the stay itself.
   hnEdits?: HnEdit[];
+  // Set when the stay ended in a Trans-OUT (dischargeType "transferred"):
+  // the ward the patient was sent to. Kept on the device only, for the
+  // history; Mediboard just closes the stay here as "transferred".
+  transferredTo?: { wardId: string; wardName: string };
 }
 export interface HnEdit {
   from: string;

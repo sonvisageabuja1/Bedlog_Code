@@ -179,10 +179,10 @@ async function backupSnapshot({ config, beds, patients, snapshotAt, installId })
 
     for (const p of patients || []) {
       await client.query(
-        `INSERT INTO patients (id, device_id, hospital_number, admitted_at, bed_id, ward_id, status, discharge_type, discharged_at, server_admission_id, name, hn_edits)
+        `INSERT INTO patients (id, device_id, hospital_number, admitted_at, bed_id, ward_id, status, discharge_type, discharged_at, server_admission_id, name, hn_edits, transferred_to)
          VALUES ($1,$2,$3,to_timestamp($4 / 1000.0),$5,$6,$7,$8,
                  CASE WHEN $9::bigint IS NULL THEN NULL ELSE to_timestamp($9 / 1000.0) END,
-                 $10,$11,$12::jsonb)`,
+                 $10,$11,$12::jsonb,$13::jsonb)`,
         [
           p.id,
           config.deviceId,
@@ -196,6 +196,7 @@ async function backupSnapshot({ config, beds, patients, snapshotAt, installId })
           p.serverAdmissionId ?? null,
           p.name ?? null,
           p.hnEdits?.length ? JSON.stringify(p.hnEdits) : null,
+          p.transferredTo ? JSON.stringify(p.transferredTo) : null,
         ],
       );
     }
@@ -269,6 +270,7 @@ async function readSnapshot(deviceId) {
       serverAdmissionId: p.server_admission_id ?? undefined,
       name: p.name ?? undefined,
       hnEdits: p.hn_edits?.length ? p.hn_edits : undefined,
+      transferredTo: p.transferred_to ?? undefined,
     })),
   };
 }

@@ -24,6 +24,7 @@ import {
 import { uid } from "./lib/id";
 import { hospitalNumberChangeError, isAwaitingBed } from "./lib/patients";
 import { KbContext } from "./lib/kbContext";
+import { useTransferWards } from "./lib/hospitalWards";
 import {
   getOrCreateDeviceId,
   loadStoredConfig,
@@ -126,6 +127,12 @@ export default function App() {
     ls.get("bl_patients", []),
   );
   const [online, setOnline] = useState(navigator.onLine);
+  // The hospital's other wards — where Trans-OUT can send a patient.
+  const transferWards = useTransferWards(
+    config.hospitalId,
+    config.wards.map((w) => w.id),
+    online,
+  );
   const [kbOpen, setKbOpen] = useState(false);
   const [kbNumeric, setKbNumeric] = useState(false);
   const activeElRef = useRef<HTMLInputElement | null>(null);
@@ -375,8 +382,17 @@ export default function App() {
     [beds, patients, handleAssignBed],
   );
 
+  // Every way a patient leaves a bed (discharge, deceased, LAMA,
+  // absconded, Trans-OUT) puts the bed into Cleaning; a nurse marks it
+  // available again from Bed Map once it is ready. Mediboard has no
+  // cleaning status, so it sees the bed as available.
   const handleDischarge = useCallback(
-    (pid: string, bid: string, type: DischargeType) => {
+    (
+      pid: string,
+      bid: string,
+      type: DischargeType,
+      transferredTo?: { wardId: string; wardName: string },
+    ) => {
       const now = Date.now();
       setPatients((prev) =>
         prev.map((p) =>
@@ -386,6 +402,7 @@ export default function App() {
                 status: "discharged",
                 dischargeType: type,
                 dischargedAt: now,
+                ...(transferredTo && { transferredTo }),
               }
             : p,
         ),
@@ -395,7 +412,7 @@ export default function App() {
           b.id === bid
             ? {
                 ...b,
-                status: "available",
+                status: "cleaning",
                 patientId: undefined,
                 updatedAt: now,
               }
@@ -419,12 +436,22 @@ export default function App() {
     [],
   );
 
+  // Trans-IN: the same stay moves to another bed in this ward. The bed it
+  // leaves goes into Cleaning, like any other bed a patient leaves.
   const handleTransfer = useCallback(
-    (patientId: string, fromBedId: string, toBedId: string) => {
+    (
+      patientId: string,
+      fromBedId: string,
+      toBedId: string,
+    ): { ok: boolean; error?: string } => {
+      const target = beds.find((b) => b.id === toBedId);
+      if (!target || target.status !== "available" || toBedId === fromBedId) {
+        return { ok: false, error: "That bed is not available" };
+      }
       const now = Date.now();
       setBeds((prev) => {
         const toBed = prev.find((b) => b.id === toBedId);
-        if (!toBed) return prev;
+        if (!toBed || toBed.status !== "available") return prev;
         setPatients((ps) =>
           ps.map((p) =>
             p.id === patientId
@@ -436,7 +463,7 @@ export default function App() {
           if (b.id === fromBedId)
             return {
               ...b,
-              status: "available" as BedStatus,
+              status: "cleaning" as BedStatus,
               patientId: undefined,
               updatedAt: now,
             };
@@ -450,8 +477,9 @@ export default function App() {
           return b;
         });
       });
+      return { ok: true };
     },
-    [],
+    [beds],
   );
 
   // Corrects the hospital number of a patient in a bed. The stay keeps its
@@ -808,6 +836,8 @@ export default function App() {
                     onAdmit={handleAdmit}
                     onAssignBed={handleAssignBed}
                     onDischarge={handleDischarge}
+                    onTransfer={handleTransfer}
+                    transferWards={transferWards}
                     onNavigate={setPage}
                   />
                 )}
@@ -821,6 +851,7 @@ export default function App() {
                     onDischarge={handleDischarge}
                     onStatusChange={handleStatusChange}
                     onTransfer={handleTransfer}
+                    transferWards={transferWards}
                     onChangeHospitalNumber={handleChangeHospitalNumber}
                   />
                 )}

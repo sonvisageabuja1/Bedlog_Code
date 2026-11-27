@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS patients (
   -- Patient.hnEdits: [{from, to, at}] corrections of the hospital number
   -- made on the device, oldest first. NULL when never edited.
   hn_edits        JSONB,
+  -- Patient.transferredTo: {wardId, wardName} after a Trans-OUT.
+  transferred_to  JSONB,
   discharge_type  TEXT CHECK (discharge_type IN ('discharged','deceased','lama','absconded','transferred')),
   discharged_at   TIMESTAMPTZ
 );
@@ -106,6 +108,8 @@ ALTER TABLE patients ADD COLUMN IF NOT EXISTS server_admission_id TEXT;
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS name TEXT;
 -- 2026-11-27: hospital number corrections (Patient.hnEdits in types.ts).
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS hn_edits JSONB;
+-- 2026-11-27: Trans-OUT destination (Patient.transferredTo in types.ts).
+ALTER TABLE patients ADD COLUMN IF NOT EXISTS transferred_to JSONB;
 -- 2026-09-16: wards.bed_count was renamed to capacity when the app stopped
 -- deriving beds from a count (Ward.capacity in types.ts).
 DO $$

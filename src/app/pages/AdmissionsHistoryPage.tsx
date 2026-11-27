@@ -225,7 +225,7 @@ export function AdmissionsHistoryPage({
                     ? [
                         {
                           dot: statusMeta?.color ?? "#3469b2",
-                          text: `${statusMeta?.label ?? "Discharged"} as HN ${p.hospitalNumber}`,
+                          text: `${statusMeta?.label ?? "Discharged"}${p.transferredTo ? ` to ${p.transferredTo.wardName}` : ""} as HN ${p.hospitalNumber}`,
                           at: p.dischargedAt,
                         },
                       ]
@@ -282,6 +282,12 @@ export function AdmissionsHistoryPage({
                     }
                   />
                   <Row label="Ward" value={ward?.name ?? "—"} />
+                  {p.transferredTo && (
+                    <Row
+                      label="Transferred to"
+                      value={p.transferredTo.wardName}
+                    />
+                  )}
                   <Row
                     label="Bed"
                     value={

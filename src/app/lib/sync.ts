@@ -254,6 +254,7 @@ const CLOSED_OUTCOMES: readonly string[] = [
   "deceased",
   "lama",
   "absconded",
+  "transferred",
 ];
 
 export function reconcileWithMediboard(

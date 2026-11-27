@@ -13,6 +13,8 @@ import { CircularStat } from "../components/CircularStat";
 import { ADMITTED_TITLE, Toast } from "../components/Toast";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { BedPickerModal } from "../components/BedPickerModal";
+import { DischargeTransferModal } from "../components/DischargeTransferModal";
+import type { TransferWard } from "../lib/hospitalWards";
 import { KeyboardPad } from "../components/VirtualKeyboard";
 
 // ─── DASHBOARD PAGE ───────────────────────────────────────────────────────────
@@ -34,6 +36,8 @@ export function DashboardPage({
   onAdmit,
   onAssignBed,
   onDischarge,
+  onTransfer,
+  transferWards,
   onNavigate,
 }: {
   beds: Bed[];
@@ -52,7 +56,16 @@ export function DashboardPage({
     patientId: string,
     bedId: string,
     type: DischargeType,
+    transferredTo?: { wardId: string; wardName: string },
   ) => void;
+  // Trans-IN: moves the stay to another bed in the same ward.
+  onTransfer: (
+    patientId: string,
+    fromBedId: string,
+    toBedId: string,
+  ) => { ok: boolean; error?: string };
+  // The hospital's other wards, for Trans-OUT.
+  transferWards: TransferWard[];
   onNavigate: (page: Page) => void;
 }) {
   const [hospitalNumber, setHospitalNumber] = useState("");
@@ -77,6 +90,8 @@ export function DashboardPage({
   // Bed Number opens a grid of large bed tiles instead of a native
   // dropdown, which is too fiddly on the small kiosk screen.
   const [bedModalOpen, setBedModalOpen] = useState(false);
+  // "Discharge/Transfer" opens a flow: Trans-IN, Trans-OUT or discharge.
+  const [exitFlowOpen, setExitFlowOpen] = useState(false);
   const [pendingAction, setPendingAction] =
     useState<DischargeType | null>(null);
   const hnModalInputRef = useRef<HTMLInputElement>(null);
@@ -168,6 +183,25 @@ export function DashboardPage({
       return;
     }
     setPendingAction(type);
+  };
+
+  const openExitFlow = () => {
+    if (!canDischarge) {
+      showToast(
+        "Hospital number not found in admitted patients",
+        "error",
+      );
+      return;
+    }
+    setExitFlowOpen(true);
+  };
+
+  // Shared ending for the three ways out of the Discharge/Transfer flow.
+  const finishExitFlow = (msg: string) => {
+    setExitFlowOpen(false);
+    showToast(msg, "success");
+    setHospitalNumber("");
+    setSelectedBedId("");
   };
 
   const confirmAction = (type: DischargeType) => {
@@ -342,16 +376,16 @@ export function DashboardPage({
           </button>
           {/* Discharge/status — only relevant for existing patients */}
           <button
-            onClick={() => handleAction("discharged")}
-            className="flex-1 min-w-[100px] min-h-[56px] max-h-[110px] rounded-[10px] flex items-center justify-center active:scale-95 transition-all"
+            onClick={openExitFlow}
+            className="flex-1 min-w-[100px] min-h-[56px] max-h-[110px] rounded-[10px] flex items-center justify-center px-[8px] active:scale-95 transition-all"
             style={{
               backgroundColor: "#2138bc",
               opacity: canDischarge ? 1 : 0.35,
               border: "0.726px solid rgba(0,0,0,0.1)",
             }}
           >
-            <span className="font-semibold leading-[30px] text-white text-[24px]">
-              Discharge
+            <span className="font-semibold leading-[29px] text-white text-[24px] text-center">
+              Discharge/ Transfer
             </span>
           </button>
           <button
@@ -551,9 +585,48 @@ export function DashboardPage({
         />
       )}
 
+      {exitFlowOpen && canDischarge && selectedBed && (
+        <DischargeTransferModal
+          patient={existingPatient!}
+          bed={selectedBed}
+          beds={beds}
+          ward={wards.find((w) => w.id === selectedBed.wardId)}
+          transferWards={transferWards}
+          onTransferIn={(toBedId) => {
+            const result = onTransfer(
+              existingPatient!.id,
+              selectedBed.id,
+              toBedId,
+            );
+            if (result.ok) {
+              finishExitFlow(
+                `HN ${existingPatient!.hospitalNumber} moved to ${bedDisplayNumber(beds, toBedId)}`,
+              );
+            }
+            return result;
+          }}
+          onTransferOut={(ward) => {
+            onDischarge(existingPatient!.id, selectedBed.id, "transferred", {
+              wardId: ward.id,
+              wardName: ward.name,
+            });
+            finishExitFlow(
+              `HN ${existingPatient!.hospitalNumber} transferred to ${ward.name}`,
+            );
+          }}
+          onDischarge={() => {
+            onDischarge(existingPatient!.id, selectedBed.id, "discharged");
+            finishExitFlow(
+              `HN ${existingPatient!.hospitalNumber} discharged from the hospital`,
+            );
+          }}
+          onClose={() => setExitFlowOpen(false)}
+        />
+      )}
+
       {pendingAction && canDischarge && (
         <ConfirmModal
-          message={`HN ${existingPatient!.hospitalNumber} will be marked as ${ACTION_CONFIRM[pendingAction].label}.`}
+          message={`HN ${existingPatient!.hospitalNumber} will be marked as ${ACTION_CONFIRM[pendingAction].label}.${selectedBed ? ` Bed ${bedDisplayNumber(beds, selectedBed.id)} will be marked for cleaning.` : ""}`}
           confirmLabel={ACTION_CONFIRM[pendingAction].label}
           confirmColor={ACTION_CONFIRM[pendingAction].color}
           onConfirm={() => confirmAction(pendingAction)}

@@ -13,6 +13,8 @@ import { KbContext } from "../lib/kbContext";
 import { ADMITTED_TITLE, Toast } from "../components/Toast";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { BedMapsStatusIcon } from "../components/icons/BedMapsStatusIcon";
+import { DischargeTransferModal } from "../components/DischargeTransferModal";
+import type { TransferWard } from "../lib/hospitalWards";
 
 // ─── BED MAPS PAGE — from 02BedMaps-1 Figma design ──────────────────────────
 
@@ -25,8 +27,8 @@ type DischargeAction = {
   toast: string;
 };
 
+// Discharge itself goes through the Discharge/Transfer flow, not these.
 const DISCHARGE_ACTIONS: DischargeAction[] = [
-  { type: "discharged", label: "Discharge", status: "Discharged", color: "#2437b5", toast: "discharged" },
   { type: "deceased", label: "Deceased", status: "Deceased", color: "#dd2237", toast: "— Deceased" },
   { type: "lama", label: "LAMA", status: "LAMA", color: "#ff662f", toast: "— LAMA" },
   { type: "absconded", label: "Absconded", status: "Absconded", color: "#808790", toast: "— Absconded" },
@@ -51,6 +53,7 @@ export function BedMapsPage({
   onDischarge,
   onStatusChange,
   onTransfer,
+  transferWards,
   onChangeHospitalNumber,
 }: {
   beds: Bed[];
@@ -69,13 +72,17 @@ export function BedMapsPage({
     pid: string,
     bid: string,
     type: DischargeType,
+    transferredTo?: { wardId: string; wardName: string },
   ) => void;
   onStatusChange: (bedId: string, status: BedStatus) => void;
+  // Trans-IN: moves the stay to another bed in the same ward.
   onTransfer: (
     patientId: string,
     fromBedId: string,
     toBedId: string,
-  ) => void;
+  ) => { ok: boolean; error?: string };
+  // The hospital's other wards, for Trans-OUT.
+  transferWards: TransferWard[];
   // Corrects the hospital number of the patient in a bed (see App.tsx).
   onChangeHospitalNumber: (
     patientId: string,
@@ -88,10 +95,11 @@ export function BedMapsPage({
   const [selectedBed, setSelectedBed] = useState<Bed | null>(
     null,
   );
-  const [transferMode, setTransferMode] = useState(false);
   const [pendingAction, setPendingAction] =
     useState<DischargeAction | null>(null);
-  const [transferTarget, setTransferTarget] = useState("");
+  // The Discharge/Transfer flow for the occupied bed in selectedBed. The bed
+  // modal hides while it is open and comes back if it is closed.
+  const [exitFlowOpen, setExitFlowOpen] = useState(false);
   const [admitHn, setAdmitHn] = useState("");
   const [toast, setToast] = useState<{
     id: number;
@@ -161,9 +169,6 @@ export function BedMapsPage({
   const modalWard = selectedBed
     ? wards.find((w) => w.id === selectedBed.wardId)
     : null;
-  const availableForTransfer = beds.filter(
-    (b) => b.status === "available" && b.id !== selectedBed?.id,
-  );
   // Patients admitted to the selected bed's ward from Mediboards who still
   // have no bed — offered in the available-bed modal as a one-tap assign.
   const awaitingInWard = selectedBed
@@ -174,8 +179,7 @@ export function BedMapsPage({
 
   const closeModal = () => {
     setSelectedBed(null);
-    setTransferMode(false);
-    setTransferTarget("");
+    setExitFlowOpen(false);
     setAdmitHn("");
     setPendingAction(null);
     resetHnEdit();
@@ -466,8 +470,7 @@ export function BedMapsPage({
                         onPointerDown={() => {
                           setSelectedBed(b);
                           setAdmitHn("");
-                          setTransferMode(false);
-                          setTransferTarget("");
+                          setExitFlowOpen(false);
                           resetHnEdit();
                         }}
                         className="relative flex flex-col items-center justify-center rounded-[10px] active:scale-95 transition-transform"
@@ -527,7 +530,7 @@ export function BedMapsPage({
       </div>
 
       {/* ── Available bed: wide "Update Bed Info" modal (new design) ── */}
-      {selectedBed?.status === "available" && !transferMode && (
+      {selectedBed?.status === "available" && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center p-4"
           style={{ backgroundColor: "rgba(0,0,0,0.75)" }}
@@ -716,7 +719,7 @@ export function BedMapsPage({
       )}
 
       {/* ── Occupied bed: wide "Update Bed Info" modal (new design) ── */}
-      {selectedBed?.status === "occupied" && modalPatient && (
+      {selectedBed?.status === "occupied" && modalPatient && !exitFlowOpen && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center p-4"
           style={{ backgroundColor: "rgba(0,0,0,0.75)" }}
@@ -877,6 +880,15 @@ export function BedMapsPage({
                 Change Status
               </p>
               <div className="flex gap-[8px]">
+                <button
+                  onClick={() => setExitFlowOpen(true)}
+                  className="flex-1 h-[70px] px-[6px] rounded-[8px] flex items-center justify-center active:opacity-80"
+                  style={{ backgroundColor: "#2437b5" }}
+                >
+                  <span className="font-medium text-white text-[20px] leading-[24px] text-center">
+                    Discharge/ Transfer
+                  </span>
+                </button>
                 {DISCHARGE_ACTIONS.map((a) => (
                   <button
                     key={a.type}
@@ -889,68 +901,6 @@ export function BedMapsPage({
                     </span>
                   </button>
                 ))}
-              </div>
-
-              <p className="font-semibold text-[#2b2b2b] text-[20px] leading-[26px]">
-                Other Status
-              </p>
-              <div className="flex flex-col gap-[10px] -mt-[8px]">
-                <p className="text-[#2b2b2b] text-[20px] leading-[26px]">
-                  Transfer to
-                </p>
-                <div className="relative">
-                  <select
-                    value={transferTarget}
-                    onChange={(e) => setTransferTarget(e.target.value)}
-                    className="w-full appearance-none bg-[#f1f3f5] border border-[#e5e7eb] rounded-[8px] px-[14px] h-[58px] text-[20px] text-[#2b2b2b] pr-[40px] focus:outline-none"
-                    style={{
-                      fontFamily: "'Plus Jakarta Sans', sans-serif",
-                      color: transferTarget ? "#2b2b2b" : "#6b7280",
-                    }}
-                  >
-                    <option value="">Choose target bed</option>
-                    {availableForTransfer.map((b) => {
-                      const w = wards.find((w) => w.id === b.wardId);
-                      return (
-                        <option key={b.id} value={b.id}>
-                          {bedDisplayNumber(beds, b.id)}
-                          {w ? ` — ${w.name}` : ""}
-                        </option>
-                      );
-                    })}
-                  </select>
-                  <div className="pointer-events-none absolute right-[16px] top-1/2 -translate-y-1/2">
-                    <svg width="16" height="16" fill="none" viewBox="0 0 24 24">
-                      <path
-                        d="M6 9l6 6 6-6"
-                        stroke="#6b7280"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </div>
-                </div>
-                <button
-                  onPointerDown={() => {
-                    if (!transferTarget) {
-                      showToast("Choose a target bed first", "error");
-                      return;
-                    }
-                    onTransfer(modalPatient.id, selectedBed.id, transferTarget);
-                    showToast(
-                      `HN ${modalPatient.hospitalNumber} transferred`,
-                      "success",
-                    );
-                    closeModal();
-                  }}
-                  className="w-full h-[56px] rounded-[8px] flex items-center justify-center active:opacity-80"
-                  style={{ backgroundColor: "#00bd6d" }}
-                >
-                  <span className="font-semibold text-[#0b2e1e] text-[22px]">
-                    Transfer Patient
-                  </span>
-                </button>
               </div>
             </div>
           </div>
@@ -1080,9 +1030,52 @@ export function BedMapsPage({
 
       {/* Rendered outside the bed modal so taps here don't hit its
           backdrop's onPointerDown={closeModal}. */}
+      {exitFlowOpen &&
+        selectedBed?.status === "occupied" &&
+        modalPatient && (
+          <DischargeTransferModal
+            patient={modalPatient}
+            bed={selectedBed}
+            beds={beds}
+            ward={modalWard ?? undefined}
+            transferWards={transferWards}
+            onTransferIn={(toBedId) => {
+              const result = onTransfer(modalPatient.id, selectedBed.id, toBedId);
+              if (result.ok) {
+                showToast(
+                  `HN ${modalPatient.hospitalNumber} moved to ${bedDisplayNumber(beds, toBedId)}`,
+                  "success",
+                );
+                closeModal();
+              }
+              return result;
+            }}
+            onTransferOut={(ward) => {
+              onDischarge(modalPatient.id, selectedBed.id, "transferred", {
+                wardId: ward.id,
+                wardName: ward.name,
+              });
+              showToast(
+                `HN ${modalPatient.hospitalNumber} transferred to ${ward.name}`,
+                "success",
+              );
+              closeModal();
+            }}
+            onDischarge={() => {
+              onDischarge(modalPatient.id, selectedBed.id, "discharged");
+              showToast(
+                `HN ${modalPatient.hospitalNumber} discharged from the hospital`,
+                "success",
+              );
+              closeModal();
+            }}
+            onClose={() => setExitFlowOpen(false)}
+          />
+        )}
+
       {pendingAction && selectedBed && modalPatient && (
         <ConfirmModal
-          message={`HN ${modalPatient.hospitalNumber} in ${bedDisplayNumber(beds, selectedBed.id)} will be marked as ${pendingAction.status}.`}
+          message={`HN ${modalPatient.hospitalNumber} in ${bedDisplayNumber(beds, selectedBed.id)} will be marked as ${pendingAction.status}. The bed will be marked for cleaning.`}
           confirmLabel={pendingAction.label}
           confirmColor={pendingAction.color}
           onConfirm={() => {
