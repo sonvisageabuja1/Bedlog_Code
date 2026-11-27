@@ -1009,6 +1009,12 @@ export function BedMapsPage({
                     <p className="text-[#2b2b2b] text-[22px] leading-[28px]">
                       {modalWard?.name ?? "—"}
                     </p>
+                    {/* How long the bed has been out of use. A bed's
+                        updatedAt only moves when its status does, so it
+                        is the moment it entered this one. */}
+                    <p className="mt-[6px] text-[#2b2b2b] text-[20px] leading-[26px]">
+                      Status changed {timeAgo(selectedBed.updatedAt)}
+                    </p>
                   </div>
                   <div
                     className="shrink-0 mt-[4px] px-[14px] py-[3px] rounded-full border"
