@@ -52,7 +52,9 @@ export function OnboardingScreen({
     deviceOverride?: { deviceId: string; deviceLabel: string },
   ) => void;
 }) {
-  const [step, setStep] = useState<1 | 2>(1);
+  // 1 hospital → 2 department → 3 ward. Each gets its own screen so the
+  // field, its dropdown and the on-screen keyboard fit the device display.
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const { openFor, isOpen: kbOpen } = useContext(KbContext);
 
   // The shared on-screen keyboard is `fixed` to the bottom of the viewport
@@ -221,14 +223,26 @@ export function OnboardingScreen({
       });
   };
 
+  // Departments and wards load together as soon as the department screen
+  // opens, so the ward screen usually has its list ready. They load once
+  // per hospital: Back from the ward screen keeps the department picked,
+  // and only choosing a different hospital starts over.
+  const loadedHospitalId = useRef<string | null>(null);
   useEffect(() => {
-    if (step === 2 && selectedHospital?.id) {
-      setSelectedDepartment(null);
-      setDepartmentQuery("");
-      setShowAllWards(false);
-      loadDepartments(selectedHospital.id);
-      loadWards(selectedHospital.id);
-    }
+    const hospitalId = selectedHospital?.id;
+    if (step < 2 || !hospitalId || loadedHospitalId.current === hospitalId)
+      return;
+    loadedHospitalId.current = hospitalId;
+    setSelectedDepartment(null);
+    setDepartmentQuery("");
+    setShowAllWards(false);
+    setWardQuery("");
+    setWardSeed(null);
+    setWardSeedError(null);
+    setReplaceConfirm(false);
+    setCreateWardError(null);
+    loadDepartments(hospitalId);
+    loadWards(hospitalId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, selectedHospital?.id]);
 
@@ -249,9 +263,13 @@ export function OnboardingScreen({
       : wards;
 
   const pickDepartment = (d: MediboardDepartment) => {
+    const same = d.id === selectedDepartment?.id;
     setSelectedDepartment(d);
     setDepartmentQuery(d.name);
     setDepartmentDropdownOpen(false);
+    setErrors({});
+    // Re-picking the same department keeps the ward already chosen.
+    if (same) return;
     setShowAllWards(false);
     setSelectedWardId(null);
     setWardQuery("");
@@ -264,6 +282,7 @@ export function OnboardingScreen({
     setSelectedWardId(w.id);
     setWardQuery(w.name);
     setWardDropdownOpen(false);
+    setErrors({});
     setWardSeed(null);
     setWardSeedError(null);
     setCreateWardError(null);
@@ -296,13 +315,21 @@ export function OnboardingScreen({
   };
 
   const validateStep2 = () => {
-    const errs: Record<string, string> = {};
-    if (!selectedDepartment)
-      errs["department"] = "Select a department to continue";
-    if (!selectedWardId)
-      errs["ward"] = "Select a ward to continue";
-    setErrors(errs);
-    return Object.keys(errs).length === 0;
+    if (!selectedDepartment) {
+      setErrors({ department: "Select a department to continue" });
+      return false;
+    }
+    setErrors({});
+    return true;
+  };
+
+  const validateStep3 = () => {
+    if (!selectedWardId) {
+      setErrors({ ward: "Select a ward to continue" });
+      return false;
+    }
+    setErrors({});
+    return true;
   };
 
   // Which physical install (if any) Mediboard says this ward is attached to.
@@ -328,7 +355,7 @@ export function OnboardingScreen({
   // admin confirmed the takeover, in which case `replace` is sent and the
   // old device's syncs are rejected from then on.
   const handleFinish = async (replace = false) => {
-    if (!validateStep2()) return;
+    if (!validateStep3()) return;
     const ward = wards.find((w) => w.id === selectedWardId);
     if (!ward || !selectedHospital?.id || !selectedDepartment) return;
 
@@ -389,7 +416,11 @@ export function OnboardingScreen({
     }
   };
 
-  const progress = step === 1 ? 50 : 100;
+  const STEP_SUBTITLES = {
+    1: "Tell us about your hospital",
+    2: "Pick the department this device manages",
+    3: "Pick the ward this device manages",
+  } as const;
 
   return (
     <>
@@ -411,24 +442,21 @@ export function OnboardingScreen({
             Welcome to Bedlog
           </p>
           <p className="text-white/70 text-[20px] mt-1 truncate">
-            {step === 1
-              ? "Tell us about your hospital"
-              : "Pick the ward this device manages"}
+            {STEP_SUBTITLES[step]}
           </p>
         </div>
         <div className="shrink-0 flex flex-col items-end gap-3">
           <p className="text-white/80 text-[18px] font-semibold uppercase tracking-[0.2em]">
-            Step {step} of 2
+            Step {step} of 3
           </p>
           <div className="flex items-center gap-2">
-            {[1, 2].map((n) => (
+            {[1, 2, 3].map((n) => (
               <span
                 key={n}
                 className="h-3 rounded-full transition-all duration-300"
                 style={{
                   width: n === step ? 40 : 12,
-                  backgroundColor:
-                    n <= step ? "#ffffff" : "rgba(255,255,255,0.35)",
+                  backgroundColor: n === step ? "#60a5fa" : "#ffffff",
                 }}
               />
             ))}
@@ -769,7 +797,11 @@ export function OnboardingScreen({
                 )}
               </div>
             }
+          </div>
+        )}
 
+        {step === 3 && (
+          <div className="space-y-6">
             {selectedDepartment && (
               <>
                 {wardsLoading && (
@@ -779,15 +811,26 @@ export function OnboardingScreen({
                     )}
 
                     {wardsError && (
-                      <div className="flex items-start gap-4 bg-red-50 border border-red-200 rounded-xl px-6 py-6">
-                        <AlertTriangle
-                          size={28}
-                          className="text-[#dd2237] mt-1 shrink-0"
-                        />
-                        <p className="text-[22px] text-[#dd2237] leading-relaxed">
-                          {wardsError} — check your connection and
-                          try again.
-                        </p>
+                      <div className="flex flex-col gap-4 bg-red-50 border border-red-200 rounded-xl px-6 py-6">
+                        <div className="flex items-start gap-4">
+                          <AlertTriangle
+                            size={28}
+                            className="text-[#dd2237] mt-1 shrink-0"
+                          />
+                          <p className="text-[22px] text-[#dd2237] leading-relaxed">
+                            {wardsError} — check your connection and
+                            try again.
+                          </p>
+                        </div>
+                        <button
+                          onClick={() =>
+                            selectedHospital?.id &&
+                            loadWards(selectedHospital.id)
+                          }
+                          className="text-[24px] font-semibold text-[#3469b2] text-left"
+                        >
+                          Try again
+                        </button>
                       </div>
                     )}
 
@@ -840,9 +883,11 @@ export function OnboardingScreen({
                             autoComplete="off"
                             className="w-full h-24 bg-[#f4f6f9] rounded-[12px] border-2 px-8 pr-22 text-[30px] font-semibold text-[#0f172a] placeholder-[rgba(15,23,42,0.35)] focus:outline-none transition-colors"
                             style={{
-                              borderColor: selectedWardId
-                                ? "#3469b2"
-                                : "transparent",
+                              borderColor: errors.ward
+                                ? "#dd2237"
+                                : selectedWardId
+                                  ? "#3469b2"
+                                  : "transparent",
                             }}
                           />
                           <button
@@ -940,132 +985,110 @@ export function OnboardingScreen({
                             </div>
                           )}
                         </div>
+                        {errors.ward && (
+                          <p className="text-[#dd2237] text-xs mt-3 font-medium">
+                            {errors.ward}
+                          </p>
+                        )}
                       </div>
                     )}
 
-                {selectedWardId && (
-              <div className="bg-[rgba(52,105,178,0.04)] border border-[rgba(52,105,178,0.12)] rounded-xl p-8">
-                <div className="flex items-center justify-between mb-6">
-                  <p className="text-[22px] font-bold text-[#64748b] uppercase tracking-wider">
-                    Ward Details
-                  </p>
-                  {wards.length > 0 && (
-                    <button
-                      onClick={() => {
-                        setSelectedWardId(null);
-                        setWardQuery("");
-                        setWardSeed(null);
-                        setWardSeedError(null);
-                        setReplaceConfirm(false);
-                        setCreateWardError(null);
-                      }}
-                      className="text-[22px] font-semibold text-[#64748b]"
-                    >
-                      Change
-                    </button>
-                  )}
-                </div>
-
-                {/* Real bed/patient data status for a picked (not newly-created) ward */}
-                {selectedWardId && (
-                  <div className="mb-6">
-                    {wardSeedLoading && (
-                      <p className="text-[22px] text-[#64748b]">
-                        Loading bed details…
-                      </p>
-                    )}
-                    {wardSeedError && (
-                      <p className="text-[22px] text-[#dd2237]">
-                        Couldn't load bed details ({wardSeedError})
-                        — this device will start with all beds
-                        available instead.
-                      </p>
-                    )}
-                    {wardSeed && !wardSeedLoading && (
-                      <p className="text-[22px] text-[#156f48] font-medium">
-                        ✓ Inherited {wardSeed.patients.length}{" "}
-                        occupied ·{" "}
-                        {wardSeed.beds.length -
-                          wardSeed.patients.length}{" "}
-                        available from Mediboard
-                      </p>
-                    )}
-                    {attachedToOtherDevice && attachedDevice ? (
-                      <div className="flex items-start gap-4 bg-red-50 border border-red-200 rounded-xl px-6 py-5 mt-4">
-                        <AlertTriangle
-                          size={28}
-                          className="text-[#dd2237] mt-1 shrink-0"
-                        />
-                        <p className="text-[22px] text-[#dd2237] leading-relaxed">
-                          <span className="font-bold">
-                            This ward is already set up on another
-                            device
-                          </span>{" "}
-                          ({attachedDevice.label}
-                          {attachedDevice.attachedAt
-                            ? `, since ${new Date(attachedDevice.attachedAt).toLocaleDateString()}`
-                            : ""}
-                          ). A ward can only be linked to one Bedlog
-                          device. Finishing here will replace that
-                          device and it will stop syncing.
-                        </p>
-                      </div>
-                    ) : attachedToThisDevice ? (
-                      <p className="text-[22px] text-[#3469b2] font-medium mt-2">
-                        This device is already linked to this ward —
-                        finishing will simply refresh it.
-                      </p>
-                    ) : (
-                      selectedWardInfo !== undefined && (
-                        <p className="text-[22px] text-[#ff662f] font-medium mt-2">
-                          No device is linked to this ward yet — this
-                          one will be attached when you finish.
-                        </p>
-                      )
-                    )}
-                  </div>
-                )}
-
-                {/* Ward fields are read-only — every ward comes straight
-                    from Mediboard, BedLog never creates or edits one. */}
-                {(() => {
-                  const ward = wards.find(
-                    (w) => w.id === selectedWardId,
-                  );
+                {selectedWardId && (() => {
+                  // Ward fields are read-only — every ward comes straight
+                  // from Mediboard, BedLog never creates or edits one.
+                  const ward = wards.find((w) => w.id === selectedWardId);
                   if (!ward) return null;
+                  const fieldLabel =
+                    "block text-[20px] font-medium text-[#64748b] uppercase tracking-wider mb-3";
+                  const fieldBox =
+                    "w-full h-20 bg-white/50 rounded-[10px] border-2 border-[rgba(52,105,178,0.1)] px-6 flex items-center text-[28px] font-semibold text-[#94a3b8] truncate";
                   return (
-                    <>
+                    <div className="bg-[rgba(52,105,178,0.1)] border border-[rgba(52,105,178,0.12)] rounded-xl p-8">
+                      <p className="text-[22px] font-semibold text-[#64748b] uppercase tracking-wider mb-6">
+                        Ward Details
+                      </p>
                       <div className="mb-6">
-                        <label className="block text-[20px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-3">
-                          Ward Name
-                        </label>
-                        <div className="w-full h-20 bg-[#f4f6f9] rounded-[10px] border-2 border-[#e2e8f0] px-6 flex items-center text-[28px] font-semibold text-[#0f172a] opacity-50 cursor-not-allowed">
-                          {ward.name}
-                        </div>
+                        <label className={fieldLabel}>Ward Name</label>
+                        <div className={fieldBox}>{ward.name}</div>
                       </div>
                       <div className="flex gap-6">
-                        <div className="w-48">
-                          <label className="block text-[20px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-3">
-                            Floor
-                          </label>
-                          <div className="w-full h-20 bg-[#f4f6f9] rounded-[10px] border-2 border-[#e2e8f0] px-6 flex items-center text-[28px] font-semibold text-[#0f172a] opacity-50 cursor-not-allowed">
+                        <div className="flex-1 min-w-0">
+                          <label className={fieldLabel}>Floor</label>
+                          <div className={fieldBox}>
                             {ward.ward_section || "—"}
                           </div>
                         </div>
-                        <div className="flex-1">
-                          <label className="block text-[20px] font-semibold text-[#94a3b8] uppercase tracking-wider mb-3">
+                        <div className="flex-1 min-w-0">
+                          <label className={fieldLabel}>
                             Beds / Capacity
                           </label>
-                          <div className="w-full h-20 bg-[#f4f6f9] rounded-[10px] border-2 border-[#e2e8f0] px-6 flex items-center text-[28px] font-semibold text-[#0f172a] opacity-50 cursor-not-allowed">
+                          <div className={fieldBox}>
                             {ward.bed_count} / {ward.capacity}
                           </div>
                         </div>
                       </div>
-                    </>
+
+                      {/* What finishing will do: bed data inherited from
+                          Mediboard, and which device the ward is linked to. */}
+                      <div className="mt-6 space-y-2">
+                        {wardSeedLoading && (
+                          <p className="text-[22px] text-[#64748b]">
+                            Loading bed details…
+                          </p>
+                        )}
+                        {wardSeedError && (
+                          <p className="text-[22px] text-[#dd2237]">
+                            Couldn't load bed details ({wardSeedError})
+                            — this device will start with all beds
+                            available instead.
+                          </p>
+                        )}
+                        {wardSeed && !wardSeedLoading && (
+                          <p className="text-[22px] text-[#156f48] font-medium">
+                            ✓ Inherited {wardSeed.patients.length}{" "}
+                            occupied ·{" "}
+                            {wardSeed.beds.length -
+                              wardSeed.patients.length}{" "}
+                            available from Mediboard
+                          </p>
+                        )}
+                        {attachedToOtherDevice && attachedDevice ? (
+                          <div className="flex items-start gap-4 bg-red-50 border border-red-200 rounded-xl px-6 py-5 mt-4">
+                            <AlertTriangle
+                              size={28}
+                              className="text-[#dd2237] mt-1 shrink-0"
+                            />
+                            <p className="text-[22px] text-[#dd2237] leading-relaxed">
+                              <span className="font-bold">
+                                This ward is already set up on another
+                                device
+                              </span>{" "}
+                              ({attachedDevice.label}
+                              {attachedDevice.attachedAt
+                                ? `, since ${new Date(attachedDevice.attachedAt).toLocaleDateString()}`
+                                : ""}
+                              ). A ward can only be linked to one Bedlog
+                              device. Finishing here will replace that
+                              device and it will stop syncing.
+                            </p>
+                          </div>
+                        ) : attachedToThisDevice ? (
+                          <p className="text-[22px] text-[#3469b2] font-medium">
+                            This device is already linked to this ward —
+                            finishing will simply refresh it.
+                          </p>
+                        ) : (
+                          selectedWardInfo !== undefined && (
+                            <p className="text-[22px] text-[#ff662f] font-medium">
+                              No device is linked to this ward yet — this
+                              one will be attached when you finish.
+                            </p>
+                          )
+                        )}
+                      </div>
+                    </div>
                   );
                 })()}
-              </div>
-            )}
               </>
             )}
           </div>
@@ -1075,7 +1098,7 @@ export function OnboardingScreen({
       {/* Footer CTA — Back + primary action on one row so the bar stays
           short enough to leave room for the keyboard above it. */}
       <div className="flex-shrink-0 px-7 py-6 bg-white border-t border-black/10 space-y-4">
-        {step === 2 && createWardError && (
+        {step === 3 && createWardError && (
           <div className="flex items-start gap-4 bg-red-50 border border-red-200 rounded-xl px-6 py-5">
             <AlertTriangle
               size={28}
@@ -1088,7 +1111,7 @@ export function OnboardingScreen({
             </p>
           </div>
         )}
-        {step === 2 && replaceConfirm && attachedToOtherDevice && (
+        {step === 3 && replaceConfirm && attachedToOtherDevice && (
           <div className="bg-red-50 border border-red-200 rounded-xl px-6 py-6 flex flex-col gap-4">
             <p className="text-[24px] text-[#dd2237] font-semibold leading-relaxed">
               Replace the device currently linked to this ward?
@@ -1116,7 +1139,11 @@ export function OnboardingScreen({
         )}
         <div className="flex items-stretch gap-6">
           <button
-            onClick={() => (step === 1 ? onBack?.() : setStep(1))}
+            onClick={() => {
+              setErrors({});
+              if (step === 1) onBack?.();
+              else setStep(step === 3 ? 2 : 1);
+            }}
             disabled={step === 1 ? !onBack : creatingWardBusy}
             className="shrink-0 h-20 px-8 rounded-[14px] bg-white border-2 border-[#cbd5e1] text-[#334155] text-[26px] font-semibold flex items-center justify-center gap-3 active:opacity-70 disabled:opacity-40 transition-all"
           >
@@ -1131,9 +1158,16 @@ export function OnboardingScreen({
             </svg>
             Back
           </button>
-          {step === 1 ? (
+          {/* The ward screen keeps the blue Continue until a ward is
+              picked; then the ward details appear and it becomes the green
+              finish button. */}
+          {step < 3 || !selectedWardId ? (
             <button
-              onClick={() => validateStep1() && setStep(2)}
+              onClick={() => {
+                if (step === 1) validateStep1() && setStep(2);
+                else if (step === 2) validateStep2() && setStep(3);
+                else validateStep3();
+              }}
               className="flex-1 h-20 rounded-[14px] text-white text-[28px] font-bold active:scale-[0.98] transition-all flex items-center justify-center gap-4"
               style={{ backgroundColor: "#3469b2" }}
             >
@@ -1151,19 +1185,15 @@ export function OnboardingScreen({
           ) : (
             <button
               onClick={() => handleFinish(false)}
-              disabled={
-                !selectedWardId || creatingWardBusy || replaceConfirm
-              }
+              disabled={creatingWardBusy || replaceConfirm}
               className="flex-1 h-20 rounded-[14px] text-white text-[28px] font-bold active:scale-[0.98] transition-all disabled:opacity-40 flex items-center justify-center gap-4"
               style={{ backgroundColor: "#156f48" }}
             >
+              {/* One label for every case: a ward linked to another
+                  device still asks for the red "Yes, replace it" first. */}
               {creatingWardBusy
                 ? "Setting up on Mediboard…"
-                : attachedToOtherDevice
-                  ? "Replace device & finish"
-                  : attachedToThisDevice
-                    ? "Re-link this device"
-                    : "Finish Setup"}
+                : "Finish onboarding"}
               {!creatingWardBusy && (
                 <svg width="30" height="30" fill="none" viewBox="0 0 16 16">
                   <path
