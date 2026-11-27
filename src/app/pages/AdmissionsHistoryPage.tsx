@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Bed, DischargeType, Patient, Ward } from "../types";
 import { bedDisplayNumber } from "../lib/beds";
 import { timeAgo } from "../lib/time";
+import { originalHospitalNumber } from "../lib/patients";
 import { Row } from "../components/Row";
 
 // ─── ADMISSIONS HISTORY PAGE — from 06AdmissionsHistory Figma design ─────────
@@ -125,10 +126,21 @@ export function AdmissionsHistoryPage({
                           : "—"}{" "}
                         · MRN {p.hospitalNumber}
                       </p>
-                      {/* Time ago — Inter Medium 12px #8e8e93 */}
-                      <p className="font-medium text-[#8e8e93] text-[12px] leading-normal">
-                        Admitted {timeAgo(p.admittedAt)}
-                      </p>
+                      {/* Time ago — Inter Medium 12px #8e8e93, plus a
+                          badge when the hospital number was corrected */}
+                      <div className="flex items-center gap-[8px]">
+                        <p className="font-medium text-[#8e8e93] text-[12px] leading-normal">
+                          Admitted {timeAgo(p.admittedAt)}
+                        </p>
+                        {(p.hnEdits?.length ?? 0) > 0 && (
+                          <span
+                            className="px-[8px] py-[1px] rounded-full text-[11px] font-semibold leading-[16px] whitespace-nowrap"
+                            style={{ backgroundColor: "#fef3c7", color: "#b45309" }}
+                          >
+                            HN edited {p.hnEdits!.length}×
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* view-action pill — bg-[#ebf8fa], text-[#0a8491], Inter SemiBold 13px */}
@@ -187,6 +199,38 @@ export function AdmissionsHistoryPage({
           const statusMeta = p.dischargeType
             ? DISCHARGE_LABELS[p.dischargeType]
             : null;
+          const fmtDateTime = (ts: number) =>
+            new Date(ts).toLocaleString("en-GB", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            });
+          const edits = p.hnEdits ?? [];
+          // Shown only for a stay whose number was corrected: how it
+          // started, every correction, and how it ended.
+          const history: { dot: string; text: string; at: number }[] =
+            edits.length === 0
+              ? []
+              : [
+                  {
+                    dot: "#00bd6d",
+                    text: `Admitted as HN ${originalHospitalNumber(p)}`,
+                    at: p.admittedAt,
+                  },
+                  ...edits.map((e) => ({
+                    dot: "#c2570c",
+                    text: `HN changed from ${e.from} to ${e.to}`,
+                    at: e.at,
+                  })),
+                  ...(p.status === "discharged" && p.dischargedAt
+                    ? [
+                        {
+                          dot: statusMeta?.color ?? "#3469b2",
+                          text: `${statusMeta?.label ?? "Discharged"} as HN ${p.hospitalNumber}`,
+                          at: p.dischargedAt,
+                        },
+                      ]
+                    : []),
+                ];
           return (
             <div
               className="fixed inset-0 z-40 flex items-center justify-center p-4"
@@ -194,8 +238,8 @@ export function AdmissionsHistoryPage({
               onPointerDown={() => setSelectedPatient(null)}
             >
               <div
-                className="bg-white rounded-[16px] w-full shadow-2xl"
-                style={{ maxWidth: "420px" }}
+                className="bg-white rounded-[16px] w-full shadow-2xl flex flex-col overflow-hidden"
+                style={{ maxWidth: "420px", maxHeight: "calc(100vh - 32px)" }}
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-black/10">
@@ -227,8 +271,16 @@ export function AdmissionsHistoryPage({
                     </svg>
                   </button>
                 </div>
-                <div className="px-5 py-4 space-y-3">
+                <div className="px-5 py-4 space-y-3 overflow-y-auto">
                   <Row label="MRN" value={p.hospitalNumber} />
+                  <Row
+                    label="HN edits"
+                    value={
+                      edits.length === 0
+                        ? "None"
+                        : `${edits.length} ${edits.length === 1 ? "time" : "times"}`
+                    }
+                  />
                   <Row label="Ward" value={ward?.name ?? "—"} />
                   <Row
                     label="Bed"
@@ -284,6 +336,45 @@ export function AdmissionsHistoryPage({
                       </span>
                     ) : null}
                   </div>
+
+                  {history.length > 0 && (
+                    <div className="pt-3">
+                      <p className="text-[12px] font-semibold text-[#8e8e93] uppercase tracking-wider mb-3">
+                        Record history
+                      </p>
+                      <ol>
+                        {history.map((h, i) => (
+                          <li key={i} className="relative flex gap-[12px] pb-[14px] last:pb-0">
+                            {/* Line joining this dot to the next one */}
+                            {i < history.length - 1 && (
+                              <span
+                                aria-hidden
+                                className="absolute left-[4px] top-[14px] bottom-0 w-px bg-[#e5e5ea]"
+                              />
+                            )}
+                            <span
+                              aria-hidden
+                              className="relative mt-[4px] size-[9px] rounded-full shrink-0"
+                              style={{ backgroundColor: h.dot }}
+                            />
+                            <div className="min-w-0">
+                              <p
+                                className="text-[13px] font-semibold text-[#1c1c1e] leading-[18px]"
+                                style={{
+                                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                                }}
+                              >
+                                {h.text}
+                              </p>
+                              <p className="text-[12px] font-medium text-[#8e8e93] leading-[16px]">
+                                {fmtDateTime(h.at)}
+                              </p>
+                            </div>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

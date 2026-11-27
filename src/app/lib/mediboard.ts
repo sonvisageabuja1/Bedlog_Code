@@ -1,6 +1,7 @@
 import type { AppConfig, Bed, BedStatus, Patient, Ward } from "../types";
 import { uid } from "./id";
 import { getOrCreateInstallId } from "./sync";
+import { previousHospitalNumbers } from "./patients";
 
 // ─── MEDIBOARD API CLIENT ──────────────────────────────────────────────────────
 // BedLog's "mother product" — onboarding fetches hospital/ward data from here.
@@ -587,11 +588,19 @@ export function buildMediboardSyncPayload(
     // admission and owns it until a nurse assigns a bed here; once a bed is
     // set the record is pushed like any other admission and the server
     // completes (never duplicates) its own open row.
+    //
+    // A stay whose hospital number was corrected here also carries
+    // `previousHospitalNumbers` on both entries: every number it had before
+    // the current one. Mediboard finds its open admission in this ward under
+    // any of them and moves that stay to the current number, so the
+    // correction never reads as a second patient in the same bed.
     patients: patients.flatMap((p) => {
       if (!p.bedId) return [];
+      const previous = previousHospitalNumbers(p);
       const admission = {
         id: p.id,
         hospitalNumber: p.hospitalNumber,
+        ...(previous.length > 0 && { previousHospitalNumbers: previous }),
         admittedAt: p.admittedAt,
         bedId: p.bedId,
         wardId: p.wardId,
@@ -603,6 +612,7 @@ export function buildMediboardSyncPayload(
         {
           id: `${p.id}-close`,
           hospitalNumber: p.hospitalNumber,
+          ...(previous.length > 0 && { previousHospitalNumbers: previous }),
           admittedAt: p.admittedAt,
           updatedAt: p.dischargedAt ?? Date.now(),
           bedId: p.bedId,

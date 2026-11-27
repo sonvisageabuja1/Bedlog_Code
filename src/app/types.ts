@@ -60,6 +60,18 @@ export interface Patient {
   // asks for a name itself; this only exists so a nurse can recognise a
   // patient sent from A&E in the awaiting-bed list.
   name?: string;
+  // Every correction of `hospitalNumber` made on this device during this
+  // stay, oldest first. The first entry's `from` is the number the patient
+  // was admitted under. Kept on the device only (and in its local
+  // backup); Mediboard learns about the change through
+  // `previousHospitalNumbers` on the sync entry and moves the stay itself.
+  hnEdits?: HnEdit[];
+}
+export interface HnEdit {
+  from: string;
+  to: string;
+  // epoch ms
+  at: number;
 }
 export interface AppConfig {
   hospitalName: string;

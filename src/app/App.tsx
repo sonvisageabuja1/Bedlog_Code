@@ -22,7 +22,7 @@ import {
   fetchLatestBackup,
 } from "./lib/dbBackup";
 import { uid } from "./lib/id";
-import { isAwaitingBed } from "./lib/patients";
+import { hospitalNumberChangeError, isAwaitingBed } from "./lib/patients";
 import { KbContext } from "./lib/kbContext";
 import {
   getOrCreateDeviceId,
@@ -454,6 +454,37 @@ export default function App() {
     [],
   );
 
+  // Corrects the hospital number of a patient in a bed. The stay keeps its
+  // id, bed and admission time; the old number goes into hnEdits, which is
+  // both the history the Admissions History page shows and what the next
+  // sync sends as previousHospitalNumbers so Mediboard moves the same stay
+  // instead of seeing a second patient in the bed.
+  const handleChangeHospitalNumber = useCallback(
+    (patientId: string, newHn: string): { ok: boolean; error?: string } => {
+      const problem = hospitalNumberChangeError(patients, beds, patientId, newHn);
+      if (problem === "unchanged") return { ok: true };
+      if (problem) return { ok: false, error: problem };
+      const hn = newHn.trim();
+      const now = Date.now();
+      setPatients((prev) =>
+        prev.map((p) =>
+          p.id === patientId
+            ? {
+                ...p,
+                hospitalNumber: hn,
+                hnEdits: [
+                  ...(p.hnEdits ?? []),
+                  { from: p.hospitalNumber, to: hn, at: now },
+                ],
+              }
+            : p,
+        ),
+      );
+      return { ok: true };
+    },
+    [patients, beds],
+  );
+
   const handleSaveConfig = useCallback((c: AppConfig) => {
     setConfig(c);
     setBeds((prev) => syncBeds(prev, c.wards));
@@ -790,6 +821,7 @@ export default function App() {
                     onDischarge={handleDischarge}
                     onStatusChange={handleStatusChange}
                     onTransfer={handleTransfer}
+                    onChangeHospitalNumber={handleChangeHospitalNumber}
                   />
                 )}
                 {page === "reports" && (

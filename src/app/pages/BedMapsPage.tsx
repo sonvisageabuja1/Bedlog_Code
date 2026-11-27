@@ -1,9 +1,13 @@
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { Pencil } from "lucide-react";
 import bedMapsPaths from "@/imports/02BedMaps-1/svg-20k9unw57a";
 import type { Bed, BedStatus, DischargeType, Patient, Ward } from "../types";
 import { BED_MAPS_STATUS, BED_MAPS_LEGEND } from "../constants";
 import { bedDisplayNumber } from "../lib/beds";
-import { awaitingBedPatients } from "../lib/patients";
+import {
+  awaitingBedPatients,
+  hospitalNumberChangeError,
+} from "../lib/patients";
 import { timeAgo } from "../lib/time";
 import { KbContext } from "../lib/kbContext";
 import { ADMITTED_TITLE, Toast } from "../components/Toast";
@@ -47,6 +51,7 @@ export function BedMapsPage({
   onDischarge,
   onStatusChange,
   onTransfer,
+  onChangeHospitalNumber,
 }: {
   beds: Bed[];
   patients: Patient[];
@@ -71,6 +76,11 @@ export function BedMapsPage({
     fromBedId: string,
     toBedId: string,
   ) => void;
+  // Corrects the hospital number of the patient in a bed (see App.tsx).
+  onChangeHospitalNumber: (
+    patientId: string,
+    newHn: string,
+  ) => { ok: boolean; error?: string };
 }) {
   const [search, setSearch] = useState("");
   const [wardFilter, setWardFilter] = useState("");
@@ -91,9 +101,32 @@ export function BedMapsPage({
   } | null>(null);
   const [wardDropOpen, setWardDropOpen] = useState(false);
   const [statusDropOpen, setStatusDropOpen] = useState(false);
-  const { openFor } = useContext(KbContext);
+  // Hospital number correction on an occupied bed: locked until Edit, then
+  // Save asks for confirmation (hnPending holds the number awaiting it).
+  const [hnEditing, setHnEditing] = useState(false);
+  const [hnDraft, setHnDraft] = useState("");
+  const [hnPending, setHnPending] = useState<string | null>(null);
+  const { openFor, dismiss } = useContext(KbContext);
   const searchRef = useRef<HTMLInputElement>(null);
   const admitRef = useRef<HTMLInputElement>(null);
+  const hnRef = useRef<HTMLInputElement>(null);
+
+  // Edit puts the cursor straight into the field, which brings up the
+  // on-screen keyboard through its onFocus. The cursor goes after the
+  // current number (the keyboard types at the cursor), so a nurse can
+  // backspace a wrong digit instead of retyping everything.
+  useEffect(() => {
+    const el = hnRef.current;
+    if (!hnEditing || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [hnEditing]);
+
+  const resetHnEdit = () => {
+    setHnEditing(false);
+    setHnDraft("");
+    setHnPending(null);
+  };
 
   const showToast = (
     msg: string,
@@ -145,6 +178,28 @@ export function BedMapsPage({
     setTransferTarget("");
     setAdmitHn("");
     setPendingAction(null);
+    resetHnEdit();
+  };
+
+  const saveHn = () => {
+    if (!modalPatient) return;
+    const problem = hospitalNumberChangeError(
+      patients,
+      beds,
+      modalPatient.id,
+      hnDraft,
+    );
+    if (problem === "unchanged") {
+      dismiss();
+      resetHnEdit();
+      return;
+    }
+    if (problem) {
+      showToast(problem, "error");
+      return;
+    }
+    dismiss();
+    setHnPending(hnDraft.trim());
   };
 
   return (
@@ -413,6 +468,7 @@ export function BedMapsPage({
                           setAdmitHn("");
                           setTransferMode(false);
                           setTransferTarget("");
+                          resetHnEdit();
                         }}
                         className="relative flex flex-col items-center justify-center rounded-[10px] active:scale-95 transition-transform"
                         style={{
@@ -726,6 +782,97 @@ export function BedMapsPage({
 
             {/* Actions card */}
             <div className="mx-[8px] mb-[8px] bg-white rounded-[12px] px-[16px] py-[16px] flex flex-col gap-[16px] overflow-y-auto">
+              {/* Hospital number — locked until Edit. A saved correction
+                  is confirmed first and kept in the stay's history. */}
+              {(() => {
+                const edits = modalPatient.hnEdits ?? [];
+                const lastEdit = edits[edits.length - 1];
+                return (
+                  <div className="flex flex-col gap-[8px]">
+                    <div className="flex items-center justify-between gap-[12px]">
+                      <p className="font-semibold text-[#2b2b2b] text-[20px] leading-[26px]">
+                        Hospital number
+                      </p>
+                      {edits.length > 0 && (
+                        <span
+                          className="shrink-0 px-[12px] py-[2px] rounded-full text-[16px] font-medium leading-[22px]"
+                          style={{ backgroundColor: "#fef3c7", color: "#b45309" }}
+                        >
+                          Edited {edits.length} {edits.length === 1 ? "time" : "times"}
+                        </span>
+                      )}
+                    </div>
+                    {hnEditing ? (
+                      <div className="flex gap-[8px]">
+                        <div className="flex-1 min-w-0 h-[58px] rounded-[8px] border-2 border-[#3469b2] bg-white flex items-center px-[14px]">
+                          <input
+                            ref={hnRef}
+                            value={hnDraft}
+                            onChange={(e) => setHnDraft(e.target.value)}
+                            onFocus={() =>
+                              hnRef.current && openFor(hnRef.current, true)
+                            }
+                            aria-label="New hospital number"
+                            className="flex-1 min-w-0 bg-transparent text-[20px] text-[#2b2b2b] focus:outline-none font-normal"
+                            style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+                          />
+                        </div>
+                        <button
+                          onPointerDown={() => {
+                            dismiss();
+                            resetHnEdit();
+                          }}
+                          className="shrink-0 h-[58px] px-[20px] rounded-[8px] bg-[#f1f3f5] border border-[#e5e7eb] flex items-center justify-center active:opacity-80"
+                        >
+                          <span className="font-medium text-[#2b2b2b] text-[20px]">
+                            Cancel
+                          </span>
+                        </button>
+                        <button
+                          onPointerDown={saveHn}
+                          className="shrink-0 h-[58px] px-[24px] rounded-[8px] flex items-center justify-center active:opacity-80"
+                          style={{ backgroundColor: "#3469b2" }}
+                        >
+                          <span className="font-medium text-white text-[20px]">
+                            Save
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex gap-[8px]">
+                        <div className="flex-1 min-w-0 h-[58px] rounded-[8px] bg-[#f1f3f5] border border-[#e5e7eb] flex items-center px-[14px]">
+                          <p className="text-[20px] text-[#2b2b2b] truncate">
+                            {modalPatient.hospitalNumber}
+                          </p>
+                        </div>
+                        {/* onClick, not onPointerDown: the tap must finish
+                            before the field takes focus, or the button
+                            takes it back. */}
+                        <button
+                          onClick={() => {
+                            setHnDraft(modalPatient.hospitalNumber);
+                            setHnEditing(true);
+                          }}
+                          className="shrink-0 h-[58px] px-[24px] rounded-[8px] flex items-center justify-center gap-[8px] active:opacity-80"
+                          style={{ backgroundColor: "#3469b2" }}
+                        >
+                          <Pencil size={18} color="white" strokeWidth={2} />
+                          <span className="font-medium text-white text-[20px]">
+                            Edit
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                    {!hnEditing && lastEdit && (
+                      <p className="text-[#64748b] text-[16px] leading-[22px]">
+                        Changed from {lastEdit.from} {timeAgo(lastEdit.at)}. Every
+                        change is listed in Admissions History.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
               <p className="font-semibold text-[#2b2b2b] text-[20px] leading-[26px]">
                 Change Status
               </p>
@@ -941,6 +1088,26 @@ export function BedMapsPage({
             closeModal();
           }}
           onCancel={() => setPendingAction(null)}
+        />
+      )}
+
+      {hnPending && selectedBed && modalPatient && (
+        <ConfirmModal
+          title="Edit this patient's hospital number?"
+          message={`${bedDisplayNumber(beds, selectedBed.id)}: HN ${modalPatient.hospitalNumber} will change to ${hnPending}. The change is saved in the patient's history.`}
+          confirmLabel="Change number"
+          onConfirm={() => {
+            const from = modalPatient.hospitalNumber;
+            const result = onChangeHospitalNumber(modalPatient.id, hnPending);
+            setHnPending(null);
+            if (!result.ok) {
+              showToast(result.error ?? "Could not change the hospital number", "error");
+              return;
+            }
+            resetHnEdit();
+            showToast(`HN ${from} changed to ${hnPending}`, "success");
+          }}
+          onCancel={() => setHnPending(null)}
         />
       )}
     </div>

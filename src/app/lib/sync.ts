@@ -1,6 +1,7 @@
 import type { AppConfig, Bed, BedStatus, Patient, Ward } from "../types";
 import { uid } from "./id";
 import { ls } from "./storage";
+import { hadHospitalNumber } from "./patients";
 
 // ─── DEVICE IDENTITY ──────────────────────────────────────────────────────────
 // BedLog is deployed one-device-per-ward: each install needs a stable id so
@@ -168,7 +169,11 @@ export function latestLocalChange(beds: Bed[], patients: Patient[]): number {
   return Math.max(
     0,
     ...beds.map((b) => b.updatedAt),
-    ...patients.flatMap((p) => [p.admittedAt, p.dischargedAt ?? 0]),
+    ...patients.flatMap((p) => [
+      p.admittedAt,
+      p.dischargedAt ?? 0,
+      ...(p.hnEdits ?? []).map((e) => e.at),
+    ]),
   );
 }
 
@@ -266,10 +271,13 @@ export function reconcileWithMediboard(
   let patientsChanged = false;
 
   // A closing event on the server for the same stay as a local admission.
+  // The server may still know the stay by a number corrected here since
+  // (the correction reaches it on the next push), so any of the stay's
+  // numbers counts.
   const serverClosureFor = (p: Patient) =>
     server.patients.find(
       (e) =>
-        e.hospitalNumber === p.hospitalNumber &&
+        hadHospitalNumber(p, e.hospitalNumber) &&
         e.bedId === p.bedId &&
         CLOSED_OUTCOMES.includes(rowStatus(e)) &&
         Math.abs(e.admittedAt - p.admittedAt) < 60_000,
@@ -318,7 +326,9 @@ export function reconcileWithMediboard(
         }
       } else if (
         localPatient &&
-        !(serverOccupied && sb.patient_hospital_number === localPatient.hospitalNumber)
+        // Same patient — including the moment between a hospital number
+        // correction here and the push that tells Mediboard about it.
+        !(serverOccupied && hadHospitalNumber(localPatient, sb.patient_hospital_number))
       ) {
         const closure = serverClosureFor(localPatient);
         const serverBedOfPatient = server.beds.find(

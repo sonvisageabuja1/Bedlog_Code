@@ -72,6 +72,9 @@ CREATE TABLE IF NOT EXISTS patients (
   -- and the patient's name from Mediboards; both optional.
   server_admission_id TEXT,
   name            TEXT,
+  -- Patient.hnEdits: [{from, to, at}] corrections of the hospital number
+  -- made on the device, oldest first. NULL when never edited.
+  hn_edits        JSONB,
   discharge_type  TEXT CHECK (discharge_type IN ('discharged','deceased','lama','absconded','transferred')),
   discharged_at   TIMESTAMPTZ
 );
@@ -101,6 +104,8 @@ CREATE INDEX IF NOT EXISTS idx_backup_log_device ON backup_log(device_id, at DES
 ALTER TABLE patients ALTER COLUMN bed_id DROP NOT NULL;
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS server_admission_id TEXT;
 ALTER TABLE patients ADD COLUMN IF NOT EXISTS name TEXT;
+-- 2026-11-27: hospital number corrections (Patient.hnEdits in types.ts).
+ALTER TABLE patients ADD COLUMN IF NOT EXISTS hn_edits JSONB;
 -- 2026-09-16: wards.bed_count was renamed to capacity when the app stopped
 -- deriving beds from a count (Ward.capacity in types.ts).
 DO $$
